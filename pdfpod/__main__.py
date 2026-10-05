@@ -22,6 +22,8 @@ from .openrouter import BudgetExceeded, OpenRouter
 
 ROOT = Path.cwd()
 
+# Built-in defaults. Each one can be set in .env (or the shell) under its name in
+# upper case, e.g. SCRIPT_MODEL=..., HOST_VOICE=...; command-line flags win over both.
 DEFAULTS = {
     "outline_model": "google/gemini-3.1-flash-lite",
     "script_model": "google/gemini-3.5-flash-lite",
@@ -32,10 +34,22 @@ DEFAULTS = {
     "host_voice": "Sulafat",     # warm (female)
     "cohost_voice": "Achird",    # friendly (male)
     "podcast_name": "کتاب‌خوان صوتی",
+    "podcast_about": "a Persian podcast that teaches a full MBA curriculum, course by course",
+    "solo": "false",
+    "depth": "full",
+    "chunk_words": "700",
+    "max_cost": "5",
+    "instructions": "",
 }
+LLM_KEYS = ("outline_model", "script_model", "ocr_model")  # LLM_MODEL sets all three
 
-VOICE_SAMPLES = ["Sulafat", "Achird", "Kore", "Charon", "Aoede", "Sadaltager",
-                 "Vindemiatrix", "Iapetus", "Leda", "Algieba"]
+# Gemini TTS voices. `voices` renders a sample of each into output/_voices/.
+FEMALE_VOICES = ["Sulafat", "Kore", "Aoede", "Leda", "Vindemiatrix", "Zephyr", "Callirrhoe",
+                 "Autonoe", "Despina", "Erinome", "Laomedeia", "Achernar", "Gacrux", "Pulcherrima"]
+MALE_VOICES = ["Achird", "Charon", "Sadaltager", "Iapetus", "Algieba", "Puck", "Fenrir", "Orus",
+               "Enceladus", "Umbriel", "Algenib", "Rasalgethi", "Alnilam", "Schedar",
+               "Zubenelgenubi", "Sadachbia"]
+VOICE_SAMPLES = FEMALE_VOICES + MALE_VOICES
 
 
 def load_env() -> None:
@@ -45,7 +59,15 @@ def load_env() -> None:
             line = line.strip()
             if line and not line.startswith("#") and "=" in line:
                 k, v = line.split("=", 1)
-                os.environ.setdefault(k.strip(), v.strip().strip("'\""))
+                v = v.split(" #", 1)[0].strip().strip("'\"")  # drop inline comments
+                os.environ.setdefault(k.strip(), v.strip("\u200c\ufeff "))
+
+
+def setting(key: str) -> str:
+    v = os.environ.get(key.upper(), "").strip()
+    if not v and key in LLM_KEYS:
+        v = os.environ.get("LLM_MODEL", "").strip()
+    return v or DEFAULTS[key]
 
 
 def make_client(args) -> OpenRouter:
@@ -92,16 +114,24 @@ def stage_plan(client: OpenRouter, pdf: str, args) -> tuple[dict, dict]:
         outline = read_json(ol_path)
     else:
         print(f"• outlining with {args.outline_model}")
-        outline = writer.make_outline(client, args.outline_model, extracted)
-    minutes = args.minutes or writer.default_minutes(extracted["page_count"])
-    writer.allocate_words(outline, extracted["pages"], minutes)
+        outline = writer.make_outline(client, args.outline_model, extracted, args.episodes)
+    if args.course_title:
+        outline["title"] = args.course_title
+    minutes = writer.allocate_words(outline, extracted, args.depth, args.minutes)
     outline["minutes"] = minutes
     write_json(ol_path, outline)
 
-    print(f"\n  «{outline.get('title', '')}»  —  target ≈ {minutes:.0f} min")
-    for i, s in enumerate(outline["sections"]):
-        tag = "  (skip)" if s.get("skip") else f"  ~{s['target_words']} words"
-        print(f"  {i + 1:>2}. p{s['start_page']}-{s['end_page']}  {s['title']}{tag}")
+    active = [s for s in outline["sections"] if not s.get("skip")]
+    print(f"\n  course «{outline.get('title', '')}»: {len(active)} episodes, depth={args.depth}, "
+          f"≈ {minutes:.0f} min in total")
+    ep = 0
+    for s in outline["sections"]:
+        if s.get("skip"):
+            print(f"   -. p{s['start_page']}-{s['end_page']}  {s['title']}  (skip)")
+            continue
+        ep += 1
+        print(f"  {ep:>2}. p{s['start_page']}-{s['end_page']}  {s['title']}  "
+              f"~{s['target_words']} words ≈ {s['target_words'] / writer.WORDS_PER_MIN:.0f} min")
     return extracted, outline
 
 
@@ -113,8 +143,10 @@ def estimate(client: OpenRouter, extracted: dict, outline: dict, args,
     if scripts is None:
         src_chars = sum(len(p["text"]) for p in extracted["pages"])
         words = sum(s["target_words"] for s in active)
-        in_tok = src_chars / 3.2 + len(active) * 3000
-        out_tok = words * 2.4 * 1.2
+        requests = sum(len(writer.source_chunks(extracted["pages"], s["start_page"],
+                                                s["end_page"], args.chunk_words)) for s in active)
+        in_tok = src_chars / 3.2 + requests * 3500
+        out_tok = words * 2.4 * 1.5  # + source_points checklist
         script_cost = in_tok * sp.get("prompt", 0) + out_tok * sp.get("completion", 0)
         est += script_cost
         print(f"  script ({args.script_model}): ≈ ${script_cost:.3f}")
@@ -141,7 +173,7 @@ def stage_script(client: OpenRouter, pdf: str, extracted: dict, outline: dict, a
         if path.exists() and not (args.force or args.rewrite):
             prev = read_json(path)
             continue
-        print(f"  [{i + 1}/{len(active)}] {active[i]['title']}")
+        print(f"  [episode {i + 1}/{len(active)}] {active[i]['title']}")
         prev = writer.write_section(client, args.script_model, cfg, outline,
                                     extracted["pages"], i, prev)
         write_json(path, prev)
@@ -228,7 +260,8 @@ def cmd_run(args):
     est = estimate(client, ex, ol, args)
     print(f"  total ≈ ${est:.2f}  (cap: ${args.max_cost:.2f})")
     if est > args.max_cost:
-        sys.exit("estimate exceeds --max-cost; lower --minutes or raise the cap")
+        sys.exit("estimate exceeds the cap; raise MAX_COST in .env (or --max-cost), "
+                 "or use --depth detailed / --minutes")
     scripts = stage_script(client, args.pdf, ex, ol, args)
     print("\naudio estimate from the actual scripts:")
     estimate(client, ex, ol, args, scripts)
@@ -273,29 +306,44 @@ def main():
         if pdf:
             sp.add_argument("pdf")
         sp.add_argument("--out", default="output", help="output folder (default: output/)")
-        sp.add_argument("--max-cost", type=float, default=1.5,
-                        help="hard spending cap in USD for this run (default 1.5)")
-        sp.add_argument("--tts-model", default=DEFAULTS["tts_model"])
+        sp.add_argument("--max-cost", type=float, default=setting("max_cost"),
+                        help="hard spending cap in USD for this run (env MAX_COST)")
+        sp.add_argument("--tts-model", default=setting("tts_model"))
         sp.add_argument("--yes", "-y", action="store_true", help="don't ask for confirmation")
 
     def content(sp):
-        sp.add_argument("--minutes", type=float, help="target length (default ≈ 0.8 min/page)")
-        sp.add_argument("--solo", action="store_true", help="single narrator instead of two hosts")
-        sp.add_argument("--instructions", default="",
+        sp.add_argument("--depth", choices=["full", "detailed", "summary"], default=setting("depth"),
+                        help="full: retell every part of the document (default); detailed: "
+                             "everything, more compact; summary: key points only (env DEPTH)")
+        sp.add_argument("--minutes", type=float, help="fixed target length (overrides --depth)")
+        sp.add_argument("--chunk-words", type=int, default=setting("chunk_words"),
+                        help="source words per script request; smaller = more faithful "
+                             "(env CHUNK_WORDS, default 700)")
+        sp.add_argument("--solo", action="store_true",
+                        default=setting("solo").lower() in ("1", "true", "yes", "on"),
+                        help="single narrator instead of two hosts (env SOLO=true)")
+        sp.add_argument("--instructions", default=setting("instructions"),
                         help="extra wishes, e.g. 'focus on methods, skip history'")
-        sp.add_argument("--outline-model", default=DEFAULTS["outline_model"])
-        sp.add_argument("--script-model", default=DEFAULTS["script_model"])
+        sp.add_argument("--outline-model", default=setting("outline_model"))
+        sp.add_argument("--script-model", default=setting("script_model"))
         sp.add_argument("--ocr", choices=["auto", "always", "never"], default="auto")
-        sp.add_argument("--ocr-model", default=DEFAULTS["ocr_model"])
-        sp.add_argument("--podcast-name", default=DEFAULTS["podcast_name"])
-        sp.add_argument("--host-name", default=DEFAULTS["host_name"])
-        sp.add_argument("--cohost-name", default=DEFAULTS["cohost_name"])
+        sp.add_argument("--ocr-model", default=setting("ocr_model"))
+        sp.add_argument("--podcast-name", default=setting("podcast_name"))
+        sp.add_argument("--podcast-about", default=setting("podcast_about"),
+                        help="one line about the series (env PODCAST_ABOUT)")
+        sp.add_argument("--course-number", type=int,
+                        help="this course's place in the series, e.g. 1 for the first course")
+        sp.add_argument("--course-title", help="course name, instead of the one the outline picks")
+        sp.add_argument("--episodes", type=int, help="number of episodes for this course "
+                        "(default: chosen from the content; needs --force once the outline exists)")
+        sp.add_argument("--host-name", default=setting("host_name"))
+        sp.add_argument("--cohost-name", default=setting("cohost_name"))
         sp.add_argument("--force", action="store_true", help="redo extraction, outline and scripts")
         sp.add_argument("--rewrite", action="store_true", help="rewrite scripts (keep outline)")
 
     def voice(sp):
-        sp.add_argument("--host-voice", default=DEFAULTS["host_voice"])
-        sp.add_argument("--cohost-voice", default=DEFAULTS["cohost_voice"])
+        sp.add_argument("--host-voice", default=setting("host_voice"))
+        sp.add_argument("--cohost-voice", default=setting("cohost_voice"))
         sp.add_argument("--no-style", action="store_true", help="don't send per-line delivery style")
         sp.add_argument("--concurrency", type=int, default=4)
         sp.add_argument("--sections", help="only render these sections, e.g. 1 or 1,2")
@@ -323,11 +371,13 @@ def main():
     sp.set_defaults(fn=cmd_balance)
 
     args = p.parse_args()
-    for k in ("host_voice", "cohost_voice", "host_name", "cohost_name", "solo", "no_style",
-              "concurrency", "sections", "bitrate"):
+    for k, v in {"solo": False, "no_style": False, "concurrency": 4, "sections": None,
+                 "bitrate": "96k"}.items():
         if not hasattr(args, k):
-            setattr(args, k, {"solo": False, "no_style": False, "concurrency": 4,
-                              "sections": None, "bitrate": "96k"}.get(k, DEFAULTS.get(k)))
+            setattr(args, k, v)
+    for k in ("host_voice", "cohost_voice", "host_name", "cohost_name"):
+        if not hasattr(args, k):
+            setattr(args, k, setting(k))
     try:
         args.fn(args)
     except BudgetExceeded as e:

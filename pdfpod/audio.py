@@ -107,7 +107,7 @@ def assemble(scripts: list[dict], jobs: list[dict], cache: Path, out_dir: Path,
     if not shutil.which("ffmpeg"):
         raise RuntimeError("ffmpeg not found (brew install ffmpeg)")
     out_dir.mkdir(parents=True, exist_ok=True)
-    sec_dir = out_dir / "sections"
+    sec_dir = out_dir / "episodes"
     sec_dir.mkdir(exist_ok=True)
     stem = _safe(title) or "podcast"
 
