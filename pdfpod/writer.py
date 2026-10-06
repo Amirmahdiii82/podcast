@@ -110,20 +110,38 @@ def source_chunks(pages: list[dict], start: int, end: int, limit: int) -> list[s
     return pieces or [""]
 
 
+def _cast(cfg: dict) -> str:
+    if cfg["speakers"] == 2:
+        return prompts.DUO_CAST.format(host=cfg["host_name"], cohost=cfg["cohost_name"])
+    return prompts.SOLO_CAST.format(host=cfg["host_name"])
+
+
+def _system(rules: str) -> str:
+    return prompts.SYSTEM_SCRIPT.replace("{format_rules}", rules)
+
+
+def _series(cfg: dict) -> str:
+    return prompts.SERIES.format(
+        podcast_name=cfg["podcast_name"], podcast_about=cfg["podcast_about"],
+        sponsor_note=prompts.SPONSOR_NOTE if cfg.get("sponsor") else "")
+
+
+def _allowed(cfg: dict) -> set:
+    return {"host", "cohost"} if cfg["speakers"] == 2 else {"host"}
+
+
 def write_section(client: OpenRouter, model: str, cfg: dict, outline: dict,
                   pages: list[dict], idx: int, prev: dict | None) -> dict:
+    """A «روند» episode: one outline section retold in full, piece by piece."""
     active = [s for s in outline["sections"] if not s.get("skip")]
     sec = active[idx]
     total = len(active)
     full = cfg["depth"] != "summary"
 
-    if cfg["speakers"] == 2:
-        cast = prompts.DUO_CAST.format(host=cfg["host_name"], cohost=cfg["cohost_name"])
-    else:
-        cast = prompts.SOLO_CAST.format(host=cfg["host_name"])
-    system = prompts.SYSTEM_SCRIPT.replace(
-        "{coverage}", prompts.COVERAGE_FULL if full else prompts.COVERAGE_SUMMARY)
-    allowed = {"host", "cohost"} if cfg["speakers"] == 2 else {"host"}
+    cast = _cast(cfg)
+    system = _system(prompts.RAVAND_RULES.replace(
+        "{coverage}", prompts.COVERAGE_FULL if full else prompts.COVERAGE_SUMMARY))
+    allowed = _allowed(cfg)
 
     outline_list = "\n".join(
         f"{i + 1}. {s['title']}" + ("   <- THIS EPISODE" if i == idx else "")
@@ -137,7 +155,7 @@ def write_section(client: OpenRouter, model: str, cfg: dict, outline: dict,
     for pi, src in enumerate(pieces):
         target = max(60, round(sec["target_words"] * sizes[pi] / sum(sizes) / 10) * 10)
         user = prompts.SECTION.format(
-            cast=cast, podcast_about=cfg["podcast_about"], **course,
+            cast=cast, series=_series(cfg), **course,
             one_line=outline.get("one_line", ""), big_picture=outline.get("big_picture", ""),
             index=idx + 1, total=total, outline_list=outline_list, title=sec["title"],
             piece=pi + 1, pieces=len(pieces), summary=sec.get("summary", ""),
@@ -151,14 +169,45 @@ def write_section(client: OpenRouter, model: str, cfg: dict, outline: dict,
         data, new = _write_piece(client, model, system, user, allowed, target, retry_short=full)
         if len(pieces) > 1:
             print(f"     piece {pi + 1}/{len(pieces)}: {_words(new)} words (target {target})")
+        if pi > 0:  # only the first piece has an opening
+            for t in new:
+                t.pop("intro", None)
         turns += new
         points += [str(x) for x in data.get("source_points") or []]
         if data.get("recap"):
             recaps.append(str(data["recap"]))
-    return {"index": idx + 1, "title": sec["title"], "pages": [sec["start_page"], sec["end_page"]],
+    return {"index": idx + 1, "format": "ravand", "title": sec["title"],
+            "pages": [sec["start_page"], sec["end_page"]],
             "target_words": sec["target_words"], "words": _words(turns),
             "recap": recaps[-1] if recaps else "", "episode_recap": " ".join(recaps),
-            "source_points": points, "turns": turns}
+            "source_points": points, "intro_end": _opening_end(turns), "turns": turns}
+
+
+def _opening_end(turns: list[dict]) -> int | None:
+    """Number of leading turns the model marked as the opening (None if unmarked)."""
+    n = 0
+    while n < len(turns) and turns[n].pop("intro", False):
+        n += 1
+    for t in turns[n:]:
+        t.pop("intro", None)
+    return n or None
+
+
+def ensure_opening(client: OpenRouter, model: str, script: dict) -> bool:
+    """Make sure the script knows where its opening ends (the sponsor goes there).
+    Older scripts were written without it; a tiny request finds it. True if changed."""
+    if script.get("intro_end") is not None:
+        return False
+    head = script["turns"][:10]
+    numbered = "\n".join(f"{i + 1}. {t['speaker']}: {t['text']}" for i, t in enumerate(head))
+    data = client.chat_json(model, [{"role": "user", "content": prompts.OPENING_END.format(
+        n=len(head), turns=numbered)}], temperature=0.0)
+    try:
+        n = int(data.get("opening_turns", 0))
+    except (TypeError, ValueError):
+        n = 0
+    script["intro_end"] = max(0, min(n, len(head)))
+    return True
 
 
 def _course_label(number) -> str:
@@ -221,7 +270,12 @@ def _turns(data: dict, allowed: set) -> list[dict]:
         if not text:
             continue
         spk = t.get("speaker") if t.get("speaker") in allowed else "host"
-        turns.append({"speaker": spk, "text": text, "style": str(t.get("style", ""))[:60]})
+        turn = {"speaker": spk, "text": text, "style": str(t.get("style", ""))[:60]}
+        if t.get("intro") is True:
+            turn["intro"] = True
+        if t.get("break") is True and turns and not turns[-1].get("break"):
+            turn["break"] = True
+        turns.append(turn)
     return turns
 
 
@@ -237,13 +291,115 @@ def clean_for_tts(text: str) -> str:
     return text.strip()
 
 
-def load_scripts(script_dir: Path) -> list[dict]:
-    return [json.loads(p.read_text("utf-8")) for p in sorted(script_dir.glob("section_*.json"))]
+FORMATS = ("ravand", "omgh", "vakavi", "talangor")
+FORMAT_FA = {"ravand": "روند", "omgh": "عمق", "vakavi": "واکاوی", "talangor": "تلنگر",
+             "intro": "معرفی"}
+
+
+def _course_notes(outline: dict, ravand: list[dict], detail: bool) -> str:
+    """What the other formats know about the course: the outline, plus what the
+    «روند» episodes actually taught when their scripts exist."""
+    by_index = {s["index"]: s for s in ravand}
+    active = [s for s in outline["sections"] if not s.get("skip")]
+    out = []
+    for i, sec in enumerate(active, 1):
+        lines = [f"{i}. «{sec['title']}»: {sec.get('summary', '')}",
+                 "   Key points: " + "; ".join(sec.get("key_points") or [])]
+        script = by_index.get(i)
+        if script and script.get("episode_recap"):
+            lines.append("   What the episode covered: " + script["episode_recap"])
+        if detail and script and script.get("source_points"):
+            lines.append("   Details taught: " + "; ".join(script["source_points"]))
+        out.append("\n".join(lines))
+    return "\n".join(out)
+
+
+def write_extra(client: OpenRouter, model: str, cfg: dict, outline: dict, ravand: list[dict],
+                kind: str, words: int, *, work: str = "", used_ideas: list[str] = ()) -> dict:
+    """An «عمق», «واکاوی» or «تلنگر» episode built from the whole course."""
+    course_title = outline.get("title", "")
+    if kind == "omgh":
+        rules = prompts.OMGH_RULES
+        task = prompts.OMGH_TASK.format(
+            course_title=course_title,
+            work_line=prompts.OMGH_GIVEN.format(work=work) if work else prompts.OMGH_PICK)
+    elif kind == "vakavi":
+        rules = prompts.VAKAVI_RULES
+        task = prompts.VAKAVI_TASK.format(course_title=course_title)
+    elif kind == "talangor":
+        rules = prompts.TALANGOR_RULES
+        avoid = (prompts.TALANGOR_AVOID.format(ideas="; ".join(f"«{x}»" for x in used_ideas))
+                 if used_ideas else "")
+        task = prompts.TALANGOR_TASK.format(course_title=course_title, avoid=avoid)
+    else:
+        raise ValueError(kind)
+    user = prompts.EXTRA.format(
+        cast=_cast(cfg), series=_series(cfg),
+        course_label=_course_label(cfg.get("course_number")), course_title=course_title,
+        one_line=outline.get("one_line", ""), big_picture=outline.get("big_picture", ""),
+        course_notes=_course_notes(outline, ravand, detail=kind == "vakavi"),
+        task=task, words=words)
+    if cfg.get("instructions"):
+        user += f"\n\nEXTRA INSTRUCTIONS FROM THE LISTENER (follow them):\n{cfg['instructions']}"
+    data, turns = _write_piece(client, model, _system(rules), user, _allowed(cfg), words,
+                               retry_short=True)
+    title = str(data.get("title") or "").strip() or course_title
+    script = {"format": kind, "title": title, "target_words": words, "words": _words(turns),
+              "recap": str(data.get("recap") or ""), "intro_end": _opening_end(turns),
+              "turns": turns}
+    if kind == "omgh" and isinstance(data.get("work"), dict):
+        script["work"] = data["work"]
+    return script
+
+
+def write_intro(client: OpenRouter, model: str, cfg: dict, course_titles: list[str],
+                words: int) -> dict:
+    """The series trailer: what the podcast is, the hosts and the four formats."""
+    courses = (prompts.INTRO_COURSES.format(titles="، ".join(f"«{t}»" for t in course_titles))
+               if course_titles else "")
+    user = prompts.INTRO_TASK.format(cast=_cast(cfg), series=_series(cfg),
+                                     podcast_name=cfg["podcast_name"], courses=courses,
+                                     words=words)
+    if cfg.get("instructions"):
+        user += f"\n\nEXTRA INSTRUCTIONS FROM THE LISTENER (follow them):\n{cfg['instructions']}"
+    system = _system(prompts.INTRO_RULES.format(podcast_name=cfg["podcast_name"]))
+    data, turns = _write_piece(client, model, system, user, _allowed(cfg), words,
+                               retry_short=True)
+    return {"index": 1, "format": "intro", "title": str(data.get("title") or "").strip()
+            or f"معرفی {cfg['podcast_name']}", "target_words": words, "words": _words(turns),
+            "recap": str(data.get("recap") or ""), "intro_end": _opening_end(turns),
+            "turns": turns}
+
+
+def script_files(script_dir: Path, formats=FORMATS) -> list[Path]:
+    """Episode scripts in publishing order: «روند» episodes, then the others."""
+    order = {"ravand": "section_*.json", "omgh": "omgh.json", "vakavi": "vakavi.json",
+             "talangor": "talangor_*.json", "intro": "intro.json"}
+    return [p for f in order if f in formats for p in sorted(script_dir.glob(order[f]))]
+
+
+def load_scripts(script_dir: Path, formats=FORMATS) -> list[dict]:
+    scripts = [json.loads(p.read_text("utf-8")) for p in script_files(script_dir, formats)]
+    for i, s in enumerate(scripts, 1):  # one running number across all formats
+        s.setdefault("format", "ravand")
+        s["index"] = i
+    return scripts
+
+
+def episode_title(s: dict) -> str:
+    return f"{FORMAT_FA.get(s.get('format', 'ravand'), '')} — {s['title']}"
 
 
 def write_transcript(path: Path, outline: dict, scripts: list[dict], names: dict) -> None:
     lines = [f"# {outline.get('title', '')}", "", outline.get("big_picture", ""), ""]
     for s in scripts:
-        lines += [f"## {s['index']}. {s['title']}  (صفحه {s['pages'][0]}–{s['pages'][1]})", ""]
-        lines += [f"**{names[t['speaker']]}:** {t['text']}\n" for t in s["turns"]]
+        where = f"  (صفحه {s['pages'][0]}–{s['pages'][1]})" if s.get("pages") else ""
+        lines += [f"## {s['index']}. {episode_title(s)}{where}", ""]
+        if s.get("work"):
+            w = s["work"]
+            lines += [f"*{w.get('title', '')}، {w.get('author', '')} ({w.get('year', '')})*", ""]
+        for t in s["turns"]:
+            if t.get("break"):
+                lines.append("*〰 افکت گذر*\n")
+            lines.append(f"**{names[t['speaker']]}:** {t['text']}\n")
     path.write_text("\n".join(lines), "utf-8")
