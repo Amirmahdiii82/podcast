@@ -1,0 +1,35 @@
+{
+  "series": "بیزی — مسیر یادگیری بیزنس و MBA از صفر",
+  "courses": [
+    {
+      "id": "business-model",
+      "number": 1,
+      "title": "مدل کسب‌وکار",
+      "source_pdf": "content/booklets/Bussiness_model_full.pdf",
+      "status": "in_progress",
+      "target_episodes": 4,
+      "target_reels": 8,
+      "notes": "فصل اول: از رنج مشتری (Pain) تا تناسب محصول و بازار (Fit)"
+    },
+    {
+      "id": "management-theory",
+      "number": 2,
+      "title": "تئوری مدیریت",
+      "source_pdf": "content/booklets/management_theory_full.pdf",
+      "status": "planned",
+      "target_episodes": 6,
+      "target_reels": 10,
+      "notes": "فصل دوم: ساختار، تصمیم‌گیری و عملکرد در سازمان"
+    },
+    {
+      "id": "marketing-basics",
+      "number": 3,
+      "title": "اصول و مبانی بازاریابی",
+      "source_pdf": "content/booklets/جزوه-اصول-و-مبانی-بازاریابی.pdf",
+      "status": "planned",
+      "target_episodes": 6,
+      "target_reels": 10,
+      "notes": "فصل سوم: بازاریابی یعنی چی و چه فرقی با فروش و تبلیغ داره؟"
+    }
+  ]
+}

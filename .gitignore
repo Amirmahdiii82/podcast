@@ -1,4 +1,30 @@
+# Local secrets & environment
 .env
-.venv/
-output/
+
+# Python
 __pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+
+# Node / Remotion
+engine/video/node_modules/
+engine/video/.remotion/
+engine/video/public/reel
+engine/work/
+
+# Large media & local content outputs
+content/booklets/
+content/podcasts/
+content/reels/**/final.mp4
+content/reels/**/assets/audio/*.mp3
+*.mp4
+*.mov
+*.pcm
+*.wav
+
+# macOS
+.DS_Store

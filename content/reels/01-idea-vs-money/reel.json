@@ -1,0 +1,109 @@
+{
+  "id": "01-idea-vs-money",
+  "title": "ایده جالبه مساوی پول نیست!",
+  "fps": 30,
+  "width": 1080,
+  "height": 1920,
+  "audioFile": "reel/audio/voiceover.mp3",
+  "bedFile": "audio/editorial_bed.mp3",
+  "brandTag": "BIZY • بیزی",
+  "scenes": [
+    {
+      "type": "hook_title",
+      "durationSec": 3.6,
+      "theme": "burnt_orange",
+      "sfx": "paper_snap",
+      "eyebrow": "فصل ۱ • مدل کسب‌وکار",
+      "headline": "«ایده جالبه!»\nمساویِ پول نیست",
+      "subline": "اولین تله‌ای که مبتدی‌های بیزنس توش می‌افتن",
+      "illustration": "reel/illustrations/lightbulb.png",
+      "highlightLabel": "فقط تعریف؟"
+    },
+    {
+      "type": "contrast_split",
+      "durationSec": 7.0,
+      "theme": "deep_burgundy",
+      "sfx": "pop",
+      "eyebrow": "تست واقعیِ یک ایده",
+      "headline": "مشتری تعریف می‌کنه\nیا واقعاً پول می‌ده؟",
+      "illustration": "reel/illustrations/coffee-coins.png",
+      "items": [
+        {
+          "badge": "تله ❌",
+          "title": "تعریف از سر ادب",
+          "quote": "«وای چه ایده باحالی! حتماً موفق می‌شی...»",
+          "positive": false
+        },
+        {
+          "badge": "واقعیت ✅",
+          "title": "هزینه کردن واقعی",
+          "quote": "«چقدر می‌شه؟ همین الان برام بفرست!»",
+          "positive": true
+        }
+      ]
+    },
+    {
+      "type": "sticker_explainer",
+      "durationSec": 8.0,
+      "theme": "warm_cream",
+      "sfx": "whoosh",
+      "englishTag": "MARKET SIZE",
+      "headline": "اندازه بازار\nفریبنده است!",
+      "subline": "بازار بزرگ ≠ مشتری‌های تو",
+      "illustration": "reel/illustrations/cash-register.png"
+    },
+    {
+      "type": "halftone_case",
+      "durationSec": 12.2,
+      "theme": "crimson_halftone",
+      "sfx": "paper_snap",
+      "eyebrow": "واقع‌گرایی در بیزنس",
+      "headline": "سهم قابل دسترس\nیعنی چی؟",
+      "watermark": "بازار\nواقعی",
+      "highlightLabel": "محدوده واقعی تو",
+      "subline": "اول بفهم واقعاً به کی می‌تونی بفروشی!",
+      "bullets": [
+        {
+          "num": "۰۱",
+          "label": "مشتری‌های یک شهر",
+          "appearAtSec": 5.8
+        },
+        {
+          "num": "۰۲",
+          "label": "کاربران یک کانال فروش",
+          "appearAtSec": 7.6
+        },
+        {
+          "num": "۰۳",
+          "label": "یک گروه مشخص از آدم‌ها",
+          "appearAtSec": 9.4
+        }
+      ]
+    },
+    {
+      "type": "podcast_bridge",
+      "durationSec": 4.2,
+      "theme": "burnt_orange",
+      "sfx": "ding",
+      "headline": "ادامه‌ش رو تو\nپادکست بیزی بشنو",
+      "episodeBadge": "فصل ۱ • قسمت ۱: از مسئله تا منطق کسب‌وکار",
+      "ctaText": "کست‌باکس • لینک تو بیو 🎧"
+    }
+  ],
+  "captions": [
+    { "startSec": 0.0, "endSec": 2.0, "text": "گفتنِ «ایده جالبه»" },
+    { "startSec": 2.0, "endSec": 3.5, "text": "با پرداخت کردن فرق داره!" },
+    { "startSec": 3.6, "endSec": 5.7, "text": "پرسش اینه که آیا مشتری" },
+    { "startSec": 5.7, "endSec": 7.7, "text": "برای حل این مسئله واقعاً هزینه می‌کنه" },
+    { "startSec": 7.7, "endSec": 10.4, "text": "یا فقط از سر ادب تعریف می‌کنه؟" },
+    { "startSec": 10.6, "endSec": 13.7, "text": "بعد از مسئله باید بازار رو واقع‌بینانه ببینیم" },
+    { "startSec": 13.8, "endSec": 16.0, "text": "اندازه بازار یا مارکت سایز" },
+    { "startSec": 16.0, "endSec": 18.4, "text": "می‌گه کل این بازار چقدر بزرگه" },
+    { "startSec": 18.5, "endSec": 20.8, "text": "اما به ما نمی‌گه واقعاً" },
+    { "startSec": 20.8, "endSec": 23.0, "text": "چه مقدارش در دسترس ماست!" },
+    { "startSec": 23.1, "endSec": 25.0, "text": "سهم قابل دسترسی ممکنه فقط شامل" },
+    { "startSec": 25.0, "endSec": 26.8, "text": "مشتری‌های یک شهر،" },
+    { "startSec": 26.8, "endSec": 28.7, "text": "کاربران یک کانال فروش،" },
+    { "startSec": 28.7, "endSec": 30.7, "text": "یا یک گروه مشخص باشه." }
+  ]
+}

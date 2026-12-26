@@ -1,4 +1,4 @@
-"""Minimal OpenRouter client with retries and a hard spending cap."""
+"""Minimal OpenRouter client with retries, JSON parsing, and hard spending cap."""
 
 from __future__ import annotations
 
@@ -10,18 +10,14 @@ import time
 import requests
 
 API = "https://openrouter.ai/api/v1"
-
-# Gemini represents generated audio as ~25 tokens per second. Used only for
-# local estimates; the authoritative number is the key's usage on OpenRouter.
 AUDIO_TOKENS_PER_SEC = 25
-PCM_RATE = 24_000  # Gemini TTS PCM output: 24 kHz, 16-bit, mono
+PCM_RATE = 24_000
 PCM_BYTES_PER_SEC = PCM_RATE * 2
-
 RETRY_STATUS = {408, 409, 425, 429, 500, 502, 503, 504, 520, 522, 524, 529}
 
 
 class BudgetExceeded(RuntimeError):
-    pass
+    """Raised when estimated or remote OpenRouter spending exceeds max_cost."""
 
 
 class APIError(RuntimeError):
@@ -32,19 +28,22 @@ class APIError(RuntimeError):
 
 class OpenRouter:
     def __init__(self, api_key: str, max_cost: float):
+        if not api_key:
+            raise RuntimeError("OPENROUTER_API_KEY is missing (add it to .env)")
         self.max_cost = max_cost
-        self.spent = 0.0  # local tally: exact for chat, estimated for TTS
+        self.spent = 0.0
         self._lock = threading.Lock()
         self.s = requests.Session()
-        self.s.headers.update({
-            "Authorization": f"Bearer {api_key}",
-            "HTTP-Referer": "https://github.com/local/pdfpod",
-            "X-Title": "pdfpod",
-        })
-        self._prices: dict[str, dict] = {}
+        self.s.headers.update(
+            {
+                "Authorization": f"Bearer {api_key}",
+                "HTTP-Referer": "https://github.com/Amirmahdiii82/podcast",
+                "X-Title": "bizy-studio",
+            }
+        )
+        self._prices: dict[str, dict[str, float]] = {}
         self.baseline_usage = self.key_usage()
 
-    # ---------------------------------------------------------------- budget
     def key_info(self) -> dict | None:
         try:
             r = self.s.get(f"{API}/key", timeout=30)
@@ -61,7 +60,6 @@ class OpenRouter:
             return None
 
     def remote_spent(self) -> float | None:
-        """Spend on this key since the client was created, per OpenRouter."""
         if self.baseline_usage is None:
             return None
         now = self.key_usage()
@@ -72,7 +70,8 @@ class OpenRouter:
             self.spent += amount
             if self.spent > self.max_cost:
                 raise BudgetExceeded(
-                    f"spending cap reached: ~${self.spent:.3f} > ${self.max_cost:.2f}")
+                    f"spending cap reached: ~${self.spent:.3f} > ${self.max_cost:.2f}"
+                )
 
     def check_remote(self) -> None:
         remote = self.remote_spent()
@@ -81,11 +80,10 @@ class OpenRouter:
                 self.spent = max(self.spent, remote)
             if remote > self.max_cost:
                 raise BudgetExceeded(
-                    f"spending cap reached on OpenRouter: ${remote:.3f} > ${self.max_cost:.2f}")
+                    f"spending cap reached on OpenRouter: ${remote:.3f} > ${self.max_cost:.2f}"
+                )
 
-    # ---------------------------------------------------------------- prices
-    def prices(self, model: str) -> dict:
-        """Per-unit prices for a model (USD floats). Public endpoint, no cost."""
+    def prices(self, model: str) -> dict[str, float]:
         if not self._prices:
             for q in ("", "?output_modalities=speech"):
                 try:
@@ -93,12 +91,11 @@ class OpenRouter:
                 except Exception:
                     continue
                 for m in data:
-                    p = {k: float(v) for k, v in (m.get("pricing") or {}).items()
-                         if _is_number(v)}
-                    self._prices[m["id"]] = p
+                    self._prices[m["id"]] = {
+                        k: float(v) for k, v in (m.get("pricing") or {}).items() if _is_number(v)
+                    }
         return self._prices.get(model, {})
 
-    # ---------------------------------------------------------------- http
     def _post(self, path: str, payload: dict, timeout: int = 300) -> requests.Response:
         delay = 4.0
         for attempt in range(6):
@@ -122,12 +119,22 @@ class OpenRouter:
             return r
         raise RuntimeError("unreachable")
 
-    # ---------------------------------------------------------------- chat
-    def chat(self, model: str, messages: list, *, json_mode: bool = True,
-             temperature: float = 0.7, max_tokens: int | None = None,
-             reasoning: str | None = "low") -> str:
-        payload: dict = {"model": model, "messages": messages,
-                         "temperature": temperature, "usage": {"include": True}}
+    def chat(
+        self,
+        model: str,
+        messages: list,
+        *,
+        json_mode: bool = True,
+        temperature: float = 0.7,
+        max_tokens: int | None = None,
+        reasoning: str | None = "low",
+    ) -> str:
+        payload: dict = {
+            "model": model,
+            "messages": messages,
+            "temperature": temperature,
+            "usage": {"include": True},
+        }
         if json_mode:
             payload["response_format"] = {"type": "json_object"}
         if max_tokens:
@@ -135,7 +142,7 @@ class OpenRouter:
         if reasoning:
             payload["reasoning"] = {"effort": reasoning, "exclude": True}
 
-        for attempt in range(3):
+        for _ in range(3):
             data = self._post("/chat/completions", payload).json()
             if "error" in data:
                 raise APIError(data["error"].get("code", 0), json.dumps(data["error"]))
@@ -161,41 +168,47 @@ class OpenRouter:
 
     def _chat_cost(self, model: str, usage: dict) -> float:
         p = self.prices(model)
-        return (usage.get("prompt_tokens", 0) * p.get("prompt", 0)
-                + usage.get("completion_tokens", 0) * p.get("completion", 0))
+        return usage.get("prompt_tokens", 0) * p.get("prompt", 0) + usage.get(
+            "completion_tokens", 0
+        ) * p.get("completion", 0)
 
-    # ---------------------------------------------------------------- tts
     def tts(self, model: str, text: str, voice: str, style: str | None = None) -> bytes:
-        """Returns raw PCM (24 kHz, s16le, mono)."""
-        payload: dict = {"model": model, "input": text, "voice": voice,
-                         "response_format": "pcm"}
+        payload: dict = {
+            "model": model,
+            "input": text,
+            "voice": voice,
+            "response_format": "pcm",
+        }
         if style:
-            payload["provider"] = {"options": {"google-ai-studio": {
-                "speech_metadata": {"style": style}}}}
-        for attempt in range(3):
+            payload["provider"] = {
+                "options": {"google-ai-studio": {"speech_metadata": {"style": style}}}
+            }
+        for _ in range(3):
             try:
                 audio = self._post("/audio/speech", payload, timeout=180).content
             except APIError as e:
                 if e.status == 400 and "provider" in payload:
-                    payload.pop("provider")  # style option rejected; plain voice
+                    payload.pop("provider")
                     continue
                 raise
             if len(audio) % 2:
                 audio = audio[:-1]
             self.charge(self.tts_cost(model, text, len(audio) / PCM_BYTES_PER_SEC))
-            if len(audio) > PCM_BYTES_PER_SEC * 0.3:
+            if len(audio) > PCM_BYTES_PER_SEC * 0.25:
                 return audio
-            print("  ! TTS returned (almost) no audio, retrying")
+            print("  ! TTS returned near-empty audio, retrying")
         raise RuntimeError(f"TTS produced no audio for: {text[:80]}")
 
     def tts_cost(self, model: str, text: str, seconds: float) -> float:
         p = self.prices(model)
         if "gemini" in model:
-            return (len(text) / 3 * p.get("prompt", 0.5e-6)
-                    + seconds * AUDIO_TOKENS_PER_SEC * p.get("completion", 9e-6))
-        if p.get("completion"):  # per-second models
+            return (
+                len(text) / 3 * p.get("prompt", 0.5e-6)
+                + seconds * AUDIO_TOKENS_PER_SEC * p.get("completion", 9e-6)
+            )
+        if p.get("completion"):
             return seconds * p["completion"]
-        return len(text) * p.get("prompt", 0)  # per-character models
+        return len(text) * p.get("prompt", 0)
 
 
 def parse_json(text: str) -> dict:
@@ -207,7 +220,7 @@ def parse_json(text: str) -> dict:
         a, b = text.find("{"), text.rfind("}")
         if a != -1 and b > a:
             try:
-                return json.loads(text[a:b + 1])
+                return json.loads(text[a : b + 1])
             except json.JSONDecodeError:
                 pass
     raise ValueError(f"invalid JSON: {text[:200]}")

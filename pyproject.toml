@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "bizy"
+version = "2.0.0"
+description = "Bizy Content Studio — MBA booklets to conversational Persian podcasts (Castbox) and editorial animated Instagram Reels (Remotion)."
+requires-python = ">=3.10"
+dependencies = [
+    "pymupdf>=1.24",
+    "requests>=2.31",
+]
+
+[project.scripts]
+bizy = "bizy.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["engine/python"]
