@@ -42,6 +42,9 @@ export interface SceneSpec {
   watermark?: string;
   illustration?: string;
   highlightLabel?: string;
+  positiveLabel?: string;
+  outerRingLabel?: string;
+  showRings?: boolean;
   englishTag?: string;
   items?: ContrastItem[];
   bullets?: BulletPoint[];
@@ -58,6 +61,7 @@ export type BizyReelSpec = {
   audioFile: string;
   bedFile?: string;
   brandTag: string;
+  subtitleTag?: string;
   scenes: SceneSpec[];
   captions: CaptionChunk[];
 };

@@ -33,6 +33,8 @@ const renderScene = (scene: SceneSpec) => {
       return <HalftoneCaseScene scene={scene} />;
     case "podcast_bridge":
       return <PodcastBridgeScene scene={scene} />;
+    default:
+      return <StickerExplainerScene scene={scene} />;
   }
 };
 
@@ -63,7 +65,10 @@ export const BizyReel: React.FC<BizyReelSpec> = (spec) => {
 
       {/* Scene timeline + synchronized micro-SFX cues */}
       {scheduled.map(({ scene, from, durationInFrames }, idx) => {
-        const sfxKey = scene.sfx && scene.sfx !== "none" ? scene.sfx : null;
+        const sfxKey =
+          scene.sfx && scene.sfx !== "none" && scene.sfx in SFX_FILES
+            ? scene.sfx
+            : null;
         return (
           <Sequence
             key={idx}
@@ -88,6 +93,7 @@ export const BizyReel: React.FC<BizyReelSpec> = (spec) => {
       {/* Top progress bar & Bizy masthead */}
       <TopProgressChrome
         brandTag={spec.brandTag || "BIZY • بیزی"}
+        subtitleTag={spec.subtitleTag}
         totalFrames={totalFrames}
       />
     </AbsoluteFill>

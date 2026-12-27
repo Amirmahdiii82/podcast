@@ -13,10 +13,10 @@ from bizy.core.openrouter import OpenRouter
 
 OCR_BATCH = 3
 
-OCR_PROMPT = """Transcribe the attached PDF page images ({pages}) faithfully.
+OCR_PROMPT = """Transcribe the attached PDF page images ({pages}) faithfully so zero educational information is lost.
 - Keep the original language exactly (do not translate). Persian/Arabic text must be in correct logical reading order.
-- Keep headings, lists and paragraph breaks. Render tables as simple lines "col1 | col2".
-- Describe figures/charts in one short bracketed line, e.g. [Figure: bar chart of X].
+- Keep headings, lists, and paragraph breaks. Render tables completely as "col1 | col2 | col3".
+- For every figure, diagram, framework, or chart, write a detailed [Figure: ...] block capturing ALL labels, arrows, axes, numbers, and relationships shown.
 - Write equations in plain text. Skip running headers, footers and page numbers.
 Return JSON: {{"pages": [{{"page": <number>, "text": "<transcription>"}}]}}"""
 
@@ -38,42 +38,64 @@ def _looks_garbled(raw: str) -> bool:
     return pres / len(letters) > 0.05
 
 
+def _has_visual_content(page) -> bool:
+    """Detect embedded charts/diagrams or dense vector tables/frameworks on a PDF page."""
+    try:
+        if len(page.get_images()) > 0:
+            return True
+        if len(page.get_drawings()) > 25:
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def extract_pdf(pdf_path: str, client: OpenRouter | None, ocr: str, ocr_model: str) -> dict:
-    doc = pymupdf.open(pdf_path)
-    toc = [{"level": lvl, "title": normalize(title), "page": page} for lvl, title, page in doc.get_toc()]
-    pages, need_ocr = [], []
-    for i, page in enumerate(doc):
-        raw = page.get_text("text", sort=True)
-        pages.append({"page": i + 1, "text": normalize(raw)})
-        if ocr == "always" or (ocr == "auto" and (len(raw.strip()) < 80 or _looks_garbled(raw))):
-            need_ocr.append(i)
+    with pymupdf.open(pdf_path) as doc:
+        toc = [{"level": lvl, "title": normalize(title), "page": page} for lvl, title, page in doc.get_toc()]
+        pages, need_ocr, visual_pages = [], [], set()
+        for i, page in enumerate(doc):
+            raw = page.get_text("text", sort=True)
+            pages.append({"page": i + 1, "text": normalize(raw)})
+            has_vis = _has_visual_content(page)
+            if has_vis:
+                visual_pages.add(i)
+            if ocr == "always" or (ocr == "auto" and (len(raw.strip()) < 80 or _looks_garbled(raw) or has_vis)):
+                need_ocr.append(i)
 
-    if ocr == "auto" and len(need_ocr) < max(2, len(pages) * 0.15):
-        need_ocr = [i for i in need_ocr if _looks_garbled(doc[i].get_text())]
+        if ocr == "auto" and len(need_ocr) < max(2, len(pages) * 0.15):
+            need_ocr = [
+                i for i in need_ocr if _looks_garbled(doc[i].get_text()) or i in visual_pages
+            ]
 
-    method = "text"
-    if need_ocr:
-        if client is None:
-            raise RuntimeError("OCR needed for garbled/scanned Persian pages, but no API client available")
-        print(f"  OCR via {ocr_model} for {len(need_ocr)} page(s)...")
-        batches = [need_ocr[i : i + OCR_BATCH] for i in range(0, len(need_ocr), OCR_BATCH)]
-        with ThreadPoolExecutor(4) as ex:
-            for result in ex.map(lambda b: _ocr_batch(doc, b, client, ocr_model), batches):
-                for num, text in result.items():
-                    pages[num - 1]["text"] = normalize(text)
-        method = "ocr" if len(need_ocr) == len(pages) else "text+ocr"
+        method = "text"
+        if need_ocr:
+            if client is None:
+                raise RuntimeError("OCR needed for garbled/scanned Persian pages, but no API client available")
+            print(f"  OCR via {ocr_model} for {len(need_ocr)} page(s)...")
+            # Render pixmaps on the main thread (PyMuPDF Document is not thread-safe)
+            rendered: list[tuple[int, str]] = []
+            for i in need_ocr:
+                pix = doc[i].get_pixmap(dpi=130)
+                b64 = base64.b64encode(pix.tobytes("jpeg", jpg_quality=75)).decode()
+                rendered.append((i + 1, b64))
+            batches = [rendered[i : i + OCR_BATCH] for i in range(0, len(rendered), OCR_BATCH)]
+            with ThreadPoolExecutor(4) as ex:
+                for result in ex.map(lambda b: _ocr_batch(b, client, ocr_model), batches):
+                    for num, text in result.items():
+                        if 1 <= num <= len(pages):
+                            pages[num - 1]["text"] = normalize(text)
+            method = "ocr" if len(need_ocr) == len(pages) else "text+ocr"
 
     return {"pages": pages, "toc": toc, "method": method, "page_count": len(pages)}
 
 
-def _ocr_batch(doc, idxs: list[int], client: OpenRouter, model: str) -> dict[int, str]:
+def _ocr_batch(page_images: list[tuple[int, str]], client: OpenRouter, model: str) -> dict[int, str]:
     content: list = [
-        {"type": "text", "text": OCR_PROMPT.format(pages=", ".join(str(i + 1) for i in idxs))}
+        {"type": "text", "text": OCR_PROMPT.format(pages=", ".join(str(num) for num, _ in page_images))}
     ]
-    for i in idxs:
-        pix = doc[i].get_pixmap(dpi=130)
-        b64 = base64.b64encode(pix.tobytes("jpeg", jpg_quality=75)).decode()
-        content.append({"type": "text", "text": f"Page {i + 1}:"})
+    for num, b64 in page_images:
+        content.append({"type": "text", "text": f"Page {num}:"})
         content.append({"type": "image_url", "image_url": {"url": f"data:image/jpeg;base64,{b64}"}})
     data = client.chat_json(model, [{"role": "user", "content": content}], temperature=0.0, reasoning=None)
     out: dict[int, str] = {}

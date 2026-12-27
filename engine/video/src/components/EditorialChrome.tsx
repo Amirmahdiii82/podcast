@@ -19,7 +19,7 @@ export const PaperBackground: React.FC<{
   children?: React.ReactNode;
 }> = ({ themeKey, children }) => {
   const frame = useCurrentFrame();
-  const theme = THEMES[themeKey];
+  const theme = THEMES[themeKey] ?? THEMES.burnt_orange;
   const grainSeed = Math.floor(frame / 3) % 8;
 
   return (
@@ -306,8 +306,9 @@ export const EditorialCaption: React.FC<{ captions: CaptionChunk[] }> = ({
  */
 export const TopProgressChrome: React.FC<{
   brandTag: string;
+  subtitleTag?: string;
   totalFrames: number;
-}> = ({ brandTag, totalFrames }) => {
+}> = ({ brandTag, subtitleTag = "MBA به زبان آدمیزاد", totalFrames }) => {
   const frame = useCurrentFrame();
   const pct = Math.min(100, Math.max(0, (frame / totalFrames) * 100));
 
@@ -376,7 +377,7 @@ export const TopProgressChrome: React.FC<{
             borderRadius: 999,
           }}
         >
-          MBA به زبان آدمیزاد
+          {subtitleTag}
         </div>
       </div>
     </div>

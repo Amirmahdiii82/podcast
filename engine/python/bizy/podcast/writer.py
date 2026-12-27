@@ -1,4 +1,4 @@
-"""Two-stage Podcast Writers' Room: Model-B draft + Spoken Persian Polish pass."""
+"""Three-stage Podcast Writers' Room: Model-B Draft -> Coverage Audit -> Spoken Persian Polish."""
 
 from __future__ import annotations
 
@@ -15,6 +15,19 @@ WORDS_PER_MIN = 135
 CHARS_PER_WORD = 5.5
 
 
+def _episode_chunk_notes(kb: dict, start_page: int, end_page: int) -> list[dict]:
+    notes: list[dict] = []
+    for chunk in kb.get("chunk_notes") or []:
+        cs = int(chunk.get("start_page") or 0)
+        ce = int(chunk.get("end_page") or 0)
+        if ce >= start_page and cs <= end_page:
+            for pt in chunk.get("key_points") or []:
+                p = int(pt.get("page") or start_page)
+                if start_page <= p <= end_page:
+                    notes.append(pt)
+    return notes
+
+
 def write_episode(
     client: OpenRouter,
     cfg: BizyConfig,
@@ -23,6 +36,7 @@ def write_episode(
     ep_idx: int,
     prev_episode: dict | None = None,
     *,
+    skip_coverage: bool = False,
     skip_polish: bool = False,
 ) -> dict:
     active = [e for e in kb["episodes"] if not e.get("skip")]
@@ -31,17 +45,51 @@ def write_episode(
     target_words = int(ep.get("target_words") or round(cfg.episode_minutes * WORDS_PER_MIN))
 
     source = pages_text(pages, ep["start_page"], ep["end_page"])
-    # Trim extremely huge sections gracefully to avoid bloated textbook recitation
+    chunk_pts = _episode_chunk_notes(kb, ep["start_page"], ep["end_page"])
+    required_points = list(ep.get("required_points") or [])
+    if chunk_pts and not required_points:
+        required_points = [f"{p.get('topic', '')}: {p.get('detail', '')}" for p in chunk_pts]
+
+    # Trim extremely huge raw sections gracefully while preserving full Map-extracted chunk notes
     source_words = source.split()
-    if len(source_words) > cfg.chunk_words * 4:
-        source = " ".join(source_words[: cfg.chunk_words * 4])
+    max_source_words = cfg.chunk_words * 4
+    if len(source_words) > max_source_words:
+        print(
+            f"  ! warning: section p{ep['start_page']}-{ep['end_page']} has {len(source_words)} words; "
+            f"trimming raw text to {max_source_words} words (all structured Map notes preserved)"
+        )
+        source = " ".join(source_words[:max_source_words])
+        if chunk_pts:
+            source += "\n\n[STRUCTURED MAP NOTES FOR FULL SECTION]\n" + json.dumps(
+                chunk_pts, ensure_ascii=False
+            )
 
     course_num = kb.get("course_number")
     course_label = f"فصل {course_num} — " if course_num else ""
+    brand_name = cfg.podcast_name.strip()
+    brand_intro = f"«{brand_name}» podcast" if brand_name else "this Persian MBA & business podcast"
+    if brand_name:
+        brand_anchor_rule = (
+            f"Weave ONE brief, natural welcome (`اینجا {brand_name}، من {cfg.guide_name}م و کنار {cfg.skeptic_name}...`) "
+            "seamlessly into the flow — never breaking character or resetting the scene."
+        )
+    else:
+        brand_anchor_rule = (
+            f"Do NOT invent or state a podcast title (the show name is not finalized yet); simply have "
+            f"{cfg.guide_name} and {cfg.skeptic_name} welcome listeners warmly by their own names and state the episode's topic."
+        )
+    if cfg.sponsor.strip():
+        sponsor_opening_rule = (
+            "A pre-recorded sponsor message will be inserted right after the opening welcome. "
+            "Mark those first 2–3 welcome turns with `\"intro\": true` and end them cleanly before the first story/case (never mention the sponsor yourself)."
+        )
+    else:
+        sponsor_opening_rule = "Move straight into the first story/case with `\"intro\": false` on all turns."
+
     prev_note = (
         f"PREVIOUS EPISODE RECAP (mention only naturally in 1 short sentence): «{active[ep_idx - 1]['title']}» — {prev_episode.get('recap', '')}"
         if ep_idx > 0 and prev_episode
-        else "This is Episode 1 of this course: open with a sharp relatable hook, briefly introduce the hosts and why this course matters to someone starting from zero."
+        else "This is Episode 1 of this course: open smoothly with one real-world curiosity hook, weave a single brief natural welcome (no awkward double-intro, no syllabus checklist, no persona-reciting), and flow straight into the episode's first case."
     )
     next_note = (
         f"CLOSING: Land one unforgettable 1-sentence takeaway and tease Episode {ep_idx + 2} («{active[ep_idx + 1]['title']}»)."
@@ -50,9 +98,15 @@ def write_episode(
     )
     extra = f"EXTRA USER INSTRUCTIONS:\n{cfg.instructions}" if cfg.instructions else ""
 
-    system = prompts.SYSTEM_DRAFT.format(guide=cfg.guide_name, skeptic=cfg.skeptic_name)
+    system = prompts.SYSTEM_DRAFT.format(
+        guide=cfg.guide_name,
+        skeptic=cfg.skeptic_name,
+        brand_intro=brand_intro,
+        brand_anchor_rule=brand_anchor_rule,
+        sponsor_opening_rule=sponsor_opening_rule,
+    )
     user = prompts.EPISODE_USER.format(
-        podcast_name=cfg.podcast_name,
+        podcast_name=brand_name or "(نام پادکست هنوز نهایی نشده — نامی ذکر نکن)",
         podcast_about=cfg.podcast_about,
         course_label=course_label,
         course_title=kb.get("title", ""),
@@ -62,6 +116,7 @@ def write_episode(
         hook_question=ep.get("hook_question", ""),
         real_world_case=ep.get("real_world_case", ""),
         takeaways=json.dumps(ep.get("key_takeaways") or [], ensure_ascii=False),
+        required_points=json.dumps(required_points, ensure_ascii=False),
         prev_note=prev_note,
         next_note=next_note,
         target_words=target_words,
@@ -77,19 +132,51 @@ def write_episode(
     )
 
     final_data = draft
+    if not skip_coverage:
+        print(f"     auditing booklet coverage with {cfg.coverage_model}...")
+        audit = client.chat_json(
+            cfg.coverage_model,
+            [
+                {"role": "system", "content": prompts.COVERAGE_SYSTEM.format(brand_intro=brand_intro)},
+                {
+                    "role": "user",
+                    "content": prompts.COVERAGE_USER.format(
+                        podcast_name=brand_name or "(بدون نام)",
+                        guide=cfg.guide_name,
+                        skeptic=cfg.skeptic_name,
+                        required_points=json.dumps(required_points, ensure_ascii=False),
+                        source=source,
+                        draft_json=json.dumps(draft, ensure_ascii=False),
+                    ),
+                },
+            ],
+            temperature=0.3,
+            max_tokens=16000,
+        )
+        missed = audit.get("missing_points") or []
+        if not audit.get("complete", True) and audit.get("turns"):
+            print(f"     ✓ coverage audit patched {len(missed)} missed point(s)")
+            final_data = {
+                "title": audit.get("title") or draft.get("title"),
+                "turns": audit["turns"],
+                "recap": audit.get("recap") or draft.get("recap"),
+            }
+        else:
+            print("     ✓ coverage audit: 100% of required points covered")
+
     if not skip_polish:
-        print("     polishing into natural spoken Persian...")
+        print(f"     polishing into natural spoken Persian with {cfg.polish_model}...")
         polished = client.chat_json(
             cfg.polish_model,
             [
-                {"role": "system", "content": prompts.POLISH_SYSTEM},
+                {"role": "system", "content": prompts.POLISH_SYSTEM.format(brand_intro=brand_intro)},
                 {
                     "role": "user",
                     "content": prompts.POLISH_USER.format(
-                        podcast_name=cfg.podcast_name,
+                        podcast_name=brand_name or "(بدون نام)",
                         guide=cfg.guide_name,
                         skeptic=cfg.skeptic_name,
-                        draft_json=json.dumps(draft, ensure_ascii=False),
+                        draft_json=json.dumps(final_data, ensure_ascii=False),
                     ),
                 },
             ],
@@ -118,6 +205,7 @@ def write_episode(
 
 def _clean_turns(raw_turns: list[dict]) -> list[dict]:
     allowed = {"guide", "skeptic"}
+    calm_styles = set(prompts.ALLOWED_STYLES)
     out: list[dict] = []
     for t in raw_turns:
         text = clean_for_tts(str(t.get("text", "")))
@@ -125,13 +213,17 @@ def _clean_turns(raw_turns: list[dict]) -> list[dict]:
             continue
         speaker = t.get("speaker") if t.get("speaker") in allowed else "guide"
         try:
-            pause = max(0.10, min(0.75, float(t.get("pause_after", 0.26))))
+            pause = max(0.22, min(0.75, float(t.get("pause_after", 0.34))))
         except (TypeError, ValueError):
-            pause = 0.26
+            pause = 0.34
+        raw_style = str(t.get("style", "")).strip()
+        style = raw_style if raw_style in calm_styles else (
+            "calm and explanatory" if speaker == "guide" else "curious and thoughtful"
+        )
         turn: dict = {
             "speaker": speaker,
             "text": text,
-            "style": str(t.get("style", "warm and conversational"))[:60],
+            "style": style,
             "pause_after": pause,
         }
         if t.get("intro") is True:

@@ -20,7 +20,7 @@ import type { SceneSpec } from "../types";
 export const HookTitleScene: React.FC<{ scene: SceneSpec }> = ({ scene }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  const theme = THEMES[scene.theme];
+  const theme = THEMES[scene.theme] ?? THEMES.burnt_orange;
 
   const camScale = interpolate(frame, [0, scene.durationSec * fps], [1.0, 1.055], {
     extrapolateRight: "clamp",
@@ -120,7 +120,7 @@ export const HookTitleScene: React.FC<{ scene: SceneSpec }> = ({ scene }) => {
 export const ContrastSplitScene: React.FC<{ scene: SceneSpec }> = ({ scene }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  const theme = THEMES[scene.theme];
+  const theme = THEMES[scene.theme] ?? THEMES.burnt_orange;
   const items = scene.items ?? [];
 
   const headerIn = spring({
@@ -265,7 +265,7 @@ export const ContrastSplitScene: React.FC<{ scene: SceneSpec }> = ({ scene }) =>
               >
                 {item.positive ? (
                   <DottedHighlightBox
-                    label="معیار واقعی بیزنس"
+                    label={scene.positiveLabel || scene.highlightLabel || "معیار واقعی"}
                     color="#FFD60A"
                     delay={cardDelay + 8}
                     padding={14}
@@ -292,7 +292,7 @@ export const StickerExplainerScene: React.FC<{ scene: SceneSpec }> = ({
 }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  const theme = THEMES[scene.theme];
+  const theme = THEMES[scene.theme] ?? THEMES.burnt_orange;
 
   const circleExpand = spring({
     frame: Math.max(0, frame - 8),
@@ -370,88 +370,109 @@ export const StickerExplainerScene: React.FC<{ scene: SceneSpec }> = ({
           )}
         </div>
 
-        {/* Layered editorial cutout circles + engraving cash register */}
-        <div
-          style={{
-            position: "relative",
-            width: 680,
-            height: 680,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-          }}
-        >
-          {/* Outer bold blue editorial cutout circle (like Reference Image 3!) */}
+        {/* Layered editorial cutout circles (opt-in) or clean framed engraving sticker */}
+        {scene.outerRingLabel || scene.showRings ? (
           <div
             style={{
-              position: "absolute",
-              width: 630,
-              height: 630,
-              borderRadius: "50%",
-              backgroundColor: "#2196C4",
-              border: "12px solid #FFFDF9",
-              boxShadow: "0 20px 40px rgba(28, 25, 23, 0.22)",
-              transform: `scale(${circleExpand})`,
-            }}
-          />
-
-          {/* Label for Total Market */}
-          <div
-            style={{
-              position: "absolute",
-              top: 32,
-              backgroundColor: "#1C1917",
-              color: "#FFFDF9",
-              fontWeight: 800,
-              fontSize: 26,
-              padding: "8px 20px",
-              borderRadius: 999,
-              opacity: circleExpand,
+              position: "relative",
+              width: 680,
+              height: 680,
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
             }}
           >
-            کل بازار (روی کاغذ!)
-          </div>
-
-          {/* Floating orange accent dot (Reference Image 3 touch) */}
-          <div
-            style={{
-              position: "absolute",
-              right: 20,
-              bottom: 90,
-              width: 96,
-              height: 96,
-              borderRadius: "50%",
-              backgroundColor: "#E05A2B",
-              opacity: circleExpand,
-              transform: `scale(${circleExpand})`,
-              boxShadow: "0 10px 24px rgba(224,90,43,0.4)",
-            }}
-          />
-
-          {/* Inner realistic accessible share circle */}
-          <div
-            style={{
-              position: "absolute",
-              width: 390,
-              height: 390,
-              borderRadius: "50%",
-              backgroundColor: "#E05A2B",
-              border: "8px dashed #FFFDF9",
-              transform: `scale(${innerRing})`,
-              opacity: innerRing,
-            }}
-          />
-
-          {scene.illustration && (
-            <EngravingSticker
-              src={scene.illustration}
-              width={400}
-              delay={12}
-              baseRotate={-2}
-              seed={3}
+            {/* Outer bold blue editorial cutout circle */}
+            <div
+              style={{
+                position: "absolute",
+                width: 630,
+                height: 630,
+                borderRadius: "50%",
+                backgroundColor: "#2196C4",
+                border: "12px solid #FFFDF9",
+                boxShadow: "0 20px 40px rgba(28, 25, 23, 0.22)",
+                transform: `scale(${circleExpand})`,
+              }}
             />
-          )}
-        </div>
+
+            {/* Label for outer circle */}
+            {scene.outerRingLabel && (
+              <div
+                style={{
+                  position: "absolute",
+                  top: 32,
+                  backgroundColor: "#1C1917",
+                  color: "#FFFDF9",
+                  fontWeight: 800,
+                  fontSize: 26,
+                  padding: "8px 20px",
+                  borderRadius: 999,
+                  opacity: circleExpand,
+                }}
+              >
+                {scene.outerRingLabel}
+              </div>
+            )}
+
+            {/* Floating orange accent dot */}
+            <div
+              style={{
+                position: "absolute",
+                right: 20,
+                bottom: 90,
+                width: 96,
+                height: 96,
+                borderRadius: "50%",
+                backgroundColor: "#E05A2B",
+                opacity: circleExpand,
+                transform: `scale(${circleExpand})`,
+                boxShadow: "0 10px 24px rgba(224,90,43,0.4)",
+              }}
+            />
+
+            {/* Inner realistic accessible share circle */}
+            <div
+              style={{
+                position: "absolute",
+                width: 390,
+                height: 390,
+                borderRadius: "50%",
+                backgroundColor: "#E05A2B",
+                border: "8px dashed #FFFDF9",
+                transform: `scale(${innerRing})`,
+                opacity: innerRing,
+              }}
+            />
+
+            {scene.illustration && (
+              <EngravingSticker
+                src={scene.illustration}
+                width={400}
+                delay={12}
+                baseRotate={-2}
+                seed={3}
+              />
+            )}
+          </div>
+        ) : (
+          scene.illustration && (
+            <DottedHighlightBox
+              label={scene.highlightLabel}
+              color={theme.accent}
+              delay={10}
+              padding={28}
+            >
+              <EngravingSticker
+                src={scene.illustration}
+                width={440}
+                delay={8}
+                baseRotate={-2}
+                seed={3}
+              />
+            </DottedHighlightBox>
+          )
+        )}
       </AbsoluteFill>
     </PaperBackground>
   );
@@ -473,8 +494,10 @@ export const HalftoneCaseScene: React.FC<{ scene: SceneSpec }> = ({ scene }) => 
     extrapolateRight: "clamp",
   });
 
+  const themeKey = THEMES[scene.theme] ? scene.theme : "crimson_halftone";
+
   return (
-    <PaperBackground themeKey="crimson_halftone">
+    <PaperBackground themeKey={themeKey}>
       {/* Giant dramatic red watermark behind content (like the Netflix N!) */}
       {scene.watermark && (
         <div
@@ -536,9 +559,9 @@ export const HalftoneCaseScene: React.FC<{ scene: SceneSpec }> = ({ scene }) => 
           </div>
         </div>
 
-        {/* Glowing dotted documentary frame revealing the 3 real-world constraints in sync with audio */}
+        {/* Glowing dotted documentary frame revealing the real-world constraints in sync with audio */}
         <DottedHighlightBox
-          label={scene.highlightLabel || "سهم قابل دسترس تو"}
+          label={scene.highlightLabel || "نکات کلیدی"}
           color="#FFD60A"
           delay={6}
           padding={30}
@@ -640,7 +663,7 @@ export const PodcastBridgeScene: React.FC<{ scene: SceneSpec }> = ({
 }) => {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  const theme = THEMES[scene.theme];
+  const theme = THEMES[scene.theme] ?? THEMES.burnt_orange;
 
   const cardPop = spring({
     frame,

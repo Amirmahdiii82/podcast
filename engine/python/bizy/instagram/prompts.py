@@ -41,19 +41,27 @@ COURSE KNOWLEDGE BASE:
 
 STORYBOARD_PROMPT = """Convert the Persian Instagram Reel below into a frame-accurate Remotion editorial storyboard JSON.
 
-Available scene types in our Remotion Studio (`video/src/scenes/`):
-1. "hook_title": High-impact opening cover (big condensed Persian headline + animated engraving sticker + paper texture). Duration: 3–4.5s.
-2. "sticker_explainer": Warm paper-cut editorial scene with an animated 12fps engraving sticker, glowing dotted highlight callout, and punchy 2-line Persian title. Duration: 4–7s.
-3. "contrast_split": Dramatic split comparison (e.g., myth vs reality, or Big Market vs Real Market) with animated badge stamps and opposing cards. Duration: 5–7s.
-4. "halftone_case": High-contrast Vox/Netflix-style red-black halftone documentary beat with glowing dotted frame, big background watermark text, and dramatic zoom. Duration: 5–8s.
+Available scene types in our Remotion Studio (`engine/video/src/scenes/Scenes.tsx`):
+1. "hook_title": High-impact opening cover (big condensed Persian headline + optional engraving sticker + paper texture). Duration: 3–4.5s.
+   Fields: `eyebrow`, `headline`, `subline`, optional `illustration` (`"reel/illustrations/<name>.png"`), optional `highlightLabel`.
+2. "contrast_split": Dramatic split comparison (e.g., myth vs reality) with two opposing cards. Duration: 5–7.5s.
+   Fields: `eyebrow`, `headline`, optional `illustration`, optional `positiveLabel`, and REQUIRED `items`:
+   `[{{"badge": "تله ❌", "title": "...", "quote": "...", "positive": false}}, {{"badge": "واقعیت ✅", "title": "...", "quote": "...", "positive": true}}]`
+3. "sticker_explainer": Warm paper-cut editorial scene with an animated 12fps engraving sticker, optional dotted callout or concentric ring diagram, and punchy Persian title. Duration: 4.5–8s.
+   Fields: optional `englishTag`, `headline`, `subline`, optional `illustration`, optional `highlightLabel`, optional `outerRingLabel` (set ONLY when illustrating a "whole vs subset" diagram).
+4. "halftone_case": High-contrast Vox/Netflix-style halftone documentary beat with glowing dotted frame, big background watermark text, and timed checklist bullets. Duration: 6–12s.
+   Fields: `eyebrow`, `headline`, `watermark`, `highlightLabel`, `subline`, and REQUIRED `bullets`:
+   `[{{"num": "۰۱", "label": "...", "appearAtSec": 1.5}}, {{"num": "۰۲", "label": "...", "appearAtSec": 3.5}}, {{"num": "۰۳", "label": "...", "appearAtSec": 5.5}}]` (timestamps are relative to the start of THIS scene).
 5. "podcast_bridge": Signature Bizy Castbox outro card with animated soundwave, episode badge, and CTA. Duration: 3.5–5s.
+   Fields: `headline`, `episodeBadge`, `ctaText`.
 
 Available color themes: "burnt_orange", "deep_burgundy", "warm_cream", "crimson_halftone".
 Available micro-SFX cues: "paper_snap", "whoosh", "pop", "ding", "none".
 
 Rules:
-- Total duration must match `{duration_sec}` seconds (at 30 fps = `{total_frames}` frames).
-- Every 2–4 seconds something visually meaningful must change (either a scene cut or a timed caption/callout).
+- Total duration of all scenes MUST sum to `{duration_sec}` seconds (at 30 fps = `{total_frames}` frames).
+- Every 2–4 seconds something visually meaningful must change (either a scene cut or a timed caption/bullet).
+- ALL per-reel illustration paths MUST start with `"reel/illustrations/"` (e.g. `"reel/illustrations/lightbulb.png"`).
 - Provide `captions`: short 2–5 word Persian chunks with `startSec` and `endSec` covering the full voiceover cleanly.
 
 Return JSON matching our Remotion `BizyReelSpec` schema:
@@ -64,6 +72,7 @@ Return JSON matching our Remotion `BizyReelSpec` schema:
   "width": 1080,
   "height": 1920,
   "audioFile": "{audio_file}",
+  "bedFile": "audio/editorial_bed.mp3",
   "brandTag": "BIZY • بیزی",
   "scenes": [
     {{
@@ -74,7 +83,7 @@ Return JSON matching our Remotion `BizyReelSpec` schema:
       "eyebrow": "افسانه اول بیزنس",
       "headline": "ایده خوب\\nکسب‌وکار نمی‌سازه!",
       "subline": "یه حقیقت ساده که کسی بهت نمی‌گه",
-      "illustration": "illustrations/lightbulb.png",
+      "illustration": "reel/illustrations/lightbulb.png",
       "highlightLabel": "فقط ایده؟"
     }}
   ],

@@ -27,6 +27,7 @@
       "eyebrow": "تست واقعیِ یک ایده",
       "headline": "مشتری تعریف می‌کنه\nیا واقعاً پول می‌ده؟",
       "illustration": "reel/illustrations/coffee-coins.png",
+      "positiveLabel": "معیار واقعی بیزنس",
       "items": [
         {
           "badge": "تله ❌",
@@ -50,6 +51,7 @@
       "englishTag": "MARKET SIZE",
       "headline": "اندازه بازار\nفریبنده است!",
       "subline": "بازار بزرگ ≠ مشتری‌های تو",
+      "outerRingLabel": "کل بازار (روی کاغذ!)",
       "illustration": "reel/illustrations/cash-register.png"
     },
     {

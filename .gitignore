@@ -14,13 +14,15 @@ build/
 engine/video/node_modules/
 engine/video/.remotion/
 engine/video/public/reel
+
+# Ephemeral cache & generated outputs
+.cache/
+output/
 engine/work/
 
-# Large media & local content outputs
+# Raw local booklet inputs & archives
 content/booklets/
-content/podcasts/
-content/reels/**/final.mp4
-content/reels/**/assets/audio/*.mp3
+*.zip
 *.mp4
 *.mov
 *.pcm
